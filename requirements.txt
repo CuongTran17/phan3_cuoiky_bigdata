@@ -1,0 +1,2 @@
+confluent-kafka==2.13.2
+streamlit==1.56.0

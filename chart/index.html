@@ -1,0 +1,71 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>
+body{margin:0;background:#0b1018;color:#b7c4d6;font:13px system-ui}
+#info{min-height:38px;line-height:22px;font-variant-numeric:tabular-nums}
+#graph{height:427px}
+</style>
+<div id="info"></div><div id="graph"></div>
+<script src="charts.js"></script>
+<script>
+const L = LightweightCharts;
+const post = (type, props={}) => parent.postMessage({isStreamlitMessage:true,type:'streamlit:'+type,...props},'*');
+const green='#20c9a1', red='#f0647c', gold='#efbb50', violet='#ad8bff';
+const chart=L.createChart(document.getElementById('graph'),{
+  autoSize:true, layout:{background:{color:'#0b1018'},textColor:'#899ab2'},
+  grid:{vertLines:{color:'#141e29'},horzLines:{color:'#192332'}},
+  rightPriceScale:{borderVisible:false,scaleMargins:{top:.08,bottom:.25}},
+  timeScale:{timeVisible:true,secondsVisible:false,rightOffset:5,borderColor:'#223049'},
+  crosshair:{mode:0}
+});
+const candles=chart.addSeries(L.CandlestickSeries,{
+  upColor:green,downColor:red,borderVisible:false,wickUpColor:green,wickDownColor:red
+});
+const volume=chart.addSeries(L.HistogramSeries,{priceScaleId:'vol',priceFormat:{type:'volume'},lastValueVisible:false,priceLineVisible:false});
+volume.priceScale().applyOptions({scaleMargins:{top:.83,bottom:0}});
+const average=color=>chart.addSeries(L.LineSeries,{color,lineWidth:2,lastValueVisible:false,priceLineVisible:false});
+const fast=average(gold), slow=average(violet);
+let key='', rows=[], digits=2, focusTime;
+function info(){
+  const r=rows.find(x=>x.time===focusTime) || rows.at(-1);
+  if(!r) return;
+  const fmt=n=>n==null?'—':n.toFixed(digits);
+  document.getElementById('info').innerHTML=
+    'O '+fmt(r.open)+'　H '+fmt(r.high)+'　L '+fmt(r.low)+'　C '+fmt(r.close)+
+    '　Vol '+(r.vol??'—')+'　<span style="color:'+gold+'">SMA20 '+fmt(r.sma20)+
+    '</span>　<span style="color:'+violet+'">SMA50 '+fmt(r.sma50)+'</span>　'+
+    (r.confirmed?'Đã đóng':'Tạm tính');
+}
+chart.subscribeCrosshairMove(p=>{focusTime=p.time;info()});
+chart.subscribeClick(p=>{
+  const r=rows.find(x=>x.time===p.time);
+  if(r?.confirmed) post('setComponentValue',{value:r.ts,dataType:'json'});
+});
+window.addEventListener('message',event=>{
+  if(event.source!==parent || event.data.type!=='streamlit:render') return;
+  const a=event.data.args;
+  const reset=key!==a.market;
+  const old=rows;
+  rows=a.rows.map(r=>({...r,time:r.ts+25200,open:r.op,high:r.hi,low:r.lo,close:r.cl}));
+  digits=a.precision;
+  key=a.market;
+  if(reset) candles.applyOptions({priceFormat:{type:'price',precision:digits,minMove:10**(-digits)}});
+  const last=rows.at(-1);
+  const tailOnly=!reset && old.length===rows.length && last && !last.confirmed &&
+    old.at(-1)?.time===last.time && JSON.stringify(old.at(-2))===JSON.stringify(rows.at(-2));
+  if(tailOnly) candles.update(last);
+  else {
+    candles.setData(rows);
+    volume.setData(rows.filter(r=>r.vol!=null).map(r=>({time:r.time,value:r.vol,color:r.close>=r.open?green+'88':red+'88'})));
+    for(const [line,col] of [[fast,'sma20'],[slow,'sma50']])
+      line.setData(rows.filter(r=>r[col]!=null).map(r=>({time:r.time,value:r[col]})));
+    if(reset && rows.length) chart.timeScale().setVisibleLogicalRange({from:Math.max(0,rows.length-100),to:rows.length+4});
+  }
+  fast.applyOptions({visible:a.fast});
+  slow.applyOptions({visible:a.slow});
+  volume.applyOptions({visible:a.volume});
+  info();
+  post('setFrameHeight',{height:480});
+});
+post('componentReady',{apiVersion:1});
+</script>
