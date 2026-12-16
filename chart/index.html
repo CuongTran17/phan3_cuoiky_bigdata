@@ -26,15 +26,16 @@ volume.priceScale().applyOptions({scaleMargins:{top:.83,bottom:0}});
 const average=color=>chart.addSeries(L.LineSeries,{color,lineWidth:2,lastValueVisible:false,priceLineVisible:false});
 const fast=average(gold), slow=average(violet);
 let key='', rows=[], digits=2, focusTime;
+const volumePoint=r=>({time:r.time,value:r.vol,color:r.close>=r.open?green+'88':red+'88'});
 function info(){
   const r=rows.find(x=>x.time===focusTime) || rows.at(-1);
   if(!r) return;
   const fmt=n=>n==null?'—':n.toFixed(digits);
   document.getElementById('info').innerHTML=
     'O '+fmt(r.open)+'　H '+fmt(r.high)+'　L '+fmt(r.low)+'　C '+fmt(r.close)+
-    '　Vol '+(r.vol??'—')+'　<span style="color:'+gold+'">SMA20 '+fmt(r.sma20)+
+    '　Vol '+(r.vol??'—')+'　GD '+r.trade_count+'　<span style="color:'+gold+'">SMA20 '+fmt(r.sma20)+
     '</span>　<span style="color:'+violet+'">SMA50 '+fmt(r.sma50)+'</span>　'+
-    (r.confirmed?'Đã đóng':'Tạm tính');
+    (r.confirmed?(r.trade_count===0?'Đã đóng · Không khớp lệnh':'Đã đóng'):'Đang mở');
 }
 chart.subscribeCrosshairMove(p=>{focusTime=p.time;info()});
 chart.subscribeClick(p=>{
@@ -49,14 +50,20 @@ window.addEventListener('message',event=>{
   rows=a.rows.map(r=>({...r,time:r.ts+25200,open:r.op,high:r.hi,low:r.lo,close:r.cl}));
   digits=a.precision;
   key=a.market;
-  if(reset) candles.applyOptions({priceFormat:{type:'price',precision:digits,minMove:10**(-digits)}});
+  if(reset){
+    focusTime=undefined;
+    candles.applyOptions({priceFormat:{type:'price',precision:digits,minMove:10**(-digits)}});
+  }
   const last=rows.at(-1);
   const tailOnly=!reset && old.length===rows.length && last && !last.confirmed &&
     old.at(-1)?.time===last.time && JSON.stringify(old.at(-2))===JSON.stringify(rows.at(-2));
-  if(tailOnly) candles.update(last);
+  if(tailOnly){
+    candles.update(last);
+    volume.update(volumePoint(last));
+  }
   else {
     candles.setData(rows);
-    volume.setData(rows.filter(r=>r.vol!=null).map(r=>({time:r.time,value:r.vol,color:r.close>=r.open?green+'88':red+'88'})));
+    volume.setData(rows.filter(r=>r.vol!=null).map(volumePoint));
     for(const [line,col] of [[fast,'sma20'],[slow,'sma50']])
       line.setData(rows.filter(r=>r[col]!=null).map(r=>({time:r.time,value:r[col]})));
     if(reset && rows.length) chart.timeScale().setVisibleLogicalRange({from:Math.max(0,rows.length-100),to:rows.length+4});

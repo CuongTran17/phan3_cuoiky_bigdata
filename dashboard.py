@@ -5,10 +5,10 @@ import os
 import sqlite3
 import streamlit as st
 from streamlit.components.v1 import declare_component
-from producer import Alpaca, PERIODS, SYMBOLS
+from producer import Binance, PERIODS, SYMBOLS
 from store import connect
 
-st.set_page_config(page_title="Orbit · Alpaca Markets", layout="wide")
+st.set_page_config(page_title="Orbit · Binance Spot", layout="wide")
 chart = declare_component("orbit", path=str(Path(__file__).parent / "chart"))
 local = timezone(timedelta(hours=7))
 
@@ -18,7 +18,7 @@ def clock(ts):
 
 
 def precision(symbol):
-    return 6 if symbol in ("XRP/USD", "ADA/USD") else 2
+    return 4 if symbol in ("XRP/USDT", "ADA/USDT") else 2
 
 
 st.markdown("""<style>
@@ -29,7 +29,7 @@ div[data-testid=stCaptionContainer]{color:#98a9c0}
 </style>""", unsafe_allow_html=True)
 st.markdown("### ◈　Orbit　 ·　 Crypto Markets")
 mode = "Xem thử cục bộ · Python + SQLite" if os.getenv("LOCAL_PREVIEW") else "Redpanda + Flink SQL"
-st.caption(f"ALPACA US　 /　 USD　 ·　 Giờ Việt Nam (UTC+7)　 ·　 REST 1 giây　 ·　 {mode}")
+st.caption(f"Binance Spot　 /　 USDT　 ·　 Giờ Việt Nam (UTC+7)　 ·　 {mode}")
 left, right = st.columns([3, 2])
 symbol = left.radio("Thị trường", SYMBOLS, horizontal=True, label_visibility="collapsed")
 interval = right.radio("Khung nến", [60, 3600], horizontal=True, label_visibility="collapsed",
@@ -48,7 +48,9 @@ def markets():
     cutoff = now // interval * interval - PERIODS[interval][0] * interval
     data = [dict(r) for r in db.execute("""SELECT * FROM bars WHERE symbol=? AND bucket=?
         AND ts>=? ORDER BY ts""", (symbol, interval, cutoff))]
-    quotes = {r["symbol"]: r for r in db.execute("SELECT * FROM quotes")}
+    latest = {r["symbol"]: r for r in db.execute("""SELECT b.symbol,b.cl,b.observed_ms FROM bars AS b
+        JOIN (SELECT symbol,max(ts) AS ts FROM bars WHERE bucket=60 GROUP BY symbol) AS recent
+        ON b.symbol=recent.symbol AND b.ts=recent.ts WHERE b.bucket=60""")}
     stats = {r["symbol"]: r for r in db.execute("""SELECT symbol,min(lo) low,max(hi) high,
         sum(vol) total, count(*) n FROM bars WHERE bucket=60 AND confirmed=1 AND ts>=?
         GROUP BY symbol""", (now // 60 * 60 - 86400,))}
@@ -58,16 +60,15 @@ def markets():
         history.setdefault(sym, []).append(px)
     db.close()
     if not data:
-        st.info("Đang nhận dữ liệu Alpaca…")
+        st.info("Đang nhận dữ liệu Binance…")
         return
-    quote = quotes.get(symbol)
-    price = quote["price"] if quote else data[-1]["cl"]
+    price = latest[symbol]["cl"] if symbol in latest else data[-1]["cl"]
     digits = precision(symbol)
     m = st.columns(4)
     change = None
     if symbol in history and len(history[symbol]) >= 1439:
         change = f"{(price / history[symbol][0] - 1) * 100:+.2f}% · 24h"
-    m[0].metric(symbol + (" · Mid" if quote else " · Close"), f"${price:,.{digits}f}", change)
+    m[0].metric(symbol, f"{price:,.{digits}f} USDT", change)
     if symbol in stats:
         s = stats[symbol]
         m[1].metric("Cao 24h", f"{s['high']:,.{digits}f}")
@@ -78,37 +79,39 @@ def markets():
         chosen = chart(rows=data, market=f"{symbol}-{interval}", precision=digits,
                        fast=fast, slow=slow, volume=volume, key=f"{symbol}-{interval}", default=None)
     with watch:
-        st.markdown("**Báo giá · Mid**")
+        st.markdown("**Giá gần nhất · USDT**")
         for sym in SYMBOLS:
-            q = quotes.get(sym)
+            q = latest.get(sym)
             line = history.get(sym, [])
             delta = None
             if q and len(line) >= 1439:
-                delta = f"{(q['price'] / line[0] - 1) * 100:+.2f}%"
-            st.metric(sym, f"{q['price']:,.{precision(sym)}f}" if q else "—",
+                delta = f"{(q['cl'] / line[0] - 1) * 100:+.2f}%"
+            st.metric(sym, f"{q['cl']:,.{precision(sym)}f}" if q else "—",
                       delta, chart_data=line[::24] if line else None, chart_type="line")
             if q:
-                st.caption(f"{clock(q['ts'])} · {max(0, now-int(q['ts']))}s trước")
-        st.caption("Mid = (bid + ask) / 2. Nến tạm dùng báo giá. SMA dùng nến chính thức.")
+                seen = q["observed_ms"] / 1000
+                st.caption(f"Lấy lúc {clock(seen)} · {max(0, now-int(seen))}s trước")
+        st.caption("SMA20 và SMA50 dùng nến đã đóng.")
     closed = [r for r in data if r["confirmed"] and r["ts"]+interval <= now]
     if not closed:
         st.info("Đang tải lịch sử…")
         return
     selected = next((r for r in closed if r["ts"] == chosen), closed[-1])
     st.caption(f"{len(closed):,} nến đã đóng · Nhấp một nến để đối chiếu · {clock(selected['ts'])}")
-    if st.button("Đối chiếu với Alpaca REST"):
+    if st.button("Đối chiếu với Binance REST"):
         try:
-            original = next(Alpaca().bars([symbol], interval, selected["ts"], selected["ts"]+interval))
+            original = next(Binance().bars(symbol, interval, selected["ts"], selected["ts"]+interval))
             st.session_state.comparison = (symbol, interval, selected["ts"], original)
         except Exception:
             st.session_state.pop("comparison", None)
-            st.warning("Chưa lấy được nến gốc từ Alpaca. Hãy thử lại.")
+            st.warning("Chưa lấy được nến gốc từ Binance. Hãy thử lại.")
     check = st.session_state.get("comparison")
     if check and check[:3] == (symbol, interval, selected["ts"]):
         raw = check[-1]
         values = []
-        for name, key in zip(["Open","High","Low","Close","Volume"], ["op","hi","lo","cl","vol"]):
-            values.append({"Trường": name, "Alpaca": str(raw[key]), "Sau xử lý": str(selected[key]),
+        for name, key in zip(["Open","High","Low","Close","Volume","Số giao dịch"],
+                             ["op","hi","lo","cl","vol","trade_count"]):
+            values.append({"Trường": name, "Binance": str(raw[key]), "Sau xử lý": str(selected[key]),
                            "Chênh lệch": f"{selected[key]-raw[key]:.9g}"})
         st.table(values)
 

@@ -1,117 +1,147 @@
 import json
 import os
+import threading
 import time
 import uuid
-from datetime import datetime, timezone
-from http.client import HTTPSConnection
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from http.client import HTTPSConnection, HTTPException
 from urllib.parse import urlencode
 
-SYMBOLS = [coin + "/USD" for coin in ("BTC", "ETH", "SOL", "XRP", "ADA")]
-PERIODS = {60: (1440, "1Min"), 3600: (168, "1Hour")}
+SYMBOLS = [asset + "/USDT" for asset in ("BTC", "ETH", "SOL", "XRP", "ADA")]
+PERIODS = {60: (1440, "1m"), 3600: (168, "1h")}
+POLL = {60: 1, 3600: 5}
+HOST = "data-api.binance.vision"
 
 
-def iso(ts):
-    return datetime.fromtimestamp(ts, timezone.utc).isoformat()
-
-
-class Alpaca:
+class Binance:
     def __init__(self):
-        self.http = HTTPSConnection("data.alpaca.markets", timeout=12)
+        self.connections = threading.local()
+        self.pause_until = 0.0
+        self.rate_lock = threading.Lock()
 
-    def get(self, route, **params):
-        headers = {k.replace("_", "-"): os.environ[k] for k in
-                   ("APCA_API_KEY_ID", "APCA_API_SECRET_KEY") if os.getenv(k)}
-        path = "/v1beta3/crypto/us/" + route + "?" + urlencode(params)
+    def get(self, endpoint, **params):
+        with self.rate_lock:
+            if self.pause_until > time.monotonic():
+                raise RuntimeError("Đang chờ giới hạn Binance REST")
+        http = getattr(self.connections, "http", None)
+        if http is None:
+            http = self.connections.http = HTTPSConnection(HOST, timeout=5)
         try:
-            self.http.request("GET", path, headers=headers)
-            response = self.http.getresponse()
+            http.request("GET", "/api/v3/" + endpoint + "?" + urlencode(params))
+            response = http.getresponse()
             body = response.read()
+            if response.status in (418, 429):
+                retry = response.getheader("Retry-After", "")
+                wait = int(retry) if retry.isdigit() else 60
+                with self.rate_lock:
+                    self.pause_until = max(self.pause_until, time.monotonic() + max(wait, 1))
             if response.status != 200:
-                if response.status == 429:
-                    time.sleep(max(1, int(response.getheader("X-RateLimit-Reset") or 0) - time.time()))
-                raise RuntimeError(f"Alpaca {route} HTTP {response.status}")
+                raise RuntimeError(f"Binance {endpoint} HTTP {response.status}")
             return json.loads(body)
-        except Exception:
-            self.http.close()
+        except (OSError, HTTPException, RuntimeError, ValueError):
+            http.close()
             raise
 
-    def bars(self, symbols, period, start, end):
-        params = dict(symbols=",".join(symbols), timeframe=PERIODS[period][1],
-                      start=iso(start), end=iso(end - 1), limit=10000, sort="asc")
-        while True:
-            page = self.get("bars", **params)
-            for symbol, items in (page.get("bars") or {}).items():
-                for item in items:
-                    ts = int(datetime.fromisoformat(item["t"]).timestamp())
-                    if start <= ts < end:
-                        yield dict(symbol=symbol, bucket=period, ts=ts, op=item["o"],
-                                   hi=item["h"], lo=item["l"], cl=item["c"], vol=item["v"])
-            if not page.get("next_page_token"):
+    @staticmethod
+    def candle(symbol, period, row, confirmed, observed_ms):
+        return dict(symbol=symbol, bucket=period, ts=int(row[0]) // 1000,
+                    close_ms=int(row[6]), observed_ms=observed_ms, confirmed=confirmed,
+                    op=float(row[1]), hi=float(row[2]), lo=float(row[3]), cl=float(row[4]),
+                    vol=float(row[5]), trade_count=int(row[8]))
+
+    def bars(self, symbol, period, start, end):
+        cursor = start * 1000
+        end_ms = end * 1000
+        while cursor < end_ms:
+            observed_ms = time.time_ns() // 1_000_000
+            items = self.get("klines", symbol=symbol.replace("/", ""), interval=PERIODS[period][1],
+                             startTime=cursor, endTime=end_ms - 1, limit=1000)
+            if not items:
                 return
-            params["page_token"] = page["next_page_token"]
+            for item in items:
+                if cursor <= item[0] <= item[6] < end_ms:
+                    yield self.candle(symbol, period, item, True, observed_ms)
+            cursor = items[-1][0] + period * 1000
+
+    def recent(self, symbol, period):
+        observed_ms = time.time_ns() // 1_000_000
+        items = self.get("klines", symbol=symbol.replace("/", ""), interval=PERIODS[period][1], limit=2)
+        # A later opening time confirms the previous candle has closed on Binance.
+        return [self.candle(symbol, period, item, i < len(items) - 1, observed_ms)
+                for i, item in enumerate(items)]
 
 
 def stream(send, flush=None):
-    client = Alpaca()
+    client = Binance()
     run_id = uuid.uuid4().hex
-    last = {}
-    due = dict.fromkeys(PERIODS, 0)
-    failures = 0
-    while True:
-        tick = time.monotonic()
-        try:
-            quotes = client.get("latest/quotes", symbols=",".join(SYMBOLS))["quotes"]
-            for symbol, q in quotes.items():
-                stamp = datetime.fromisoformat(q["t"]).timestamp()
-                if stamp <= last.get((symbol, 0), 0) or not 0 < q["bp"] <= q["ap"]:
+    server_time = client.get("time")["serverTime"] // 1000
+    keys = [(symbol, period) for symbol in SYMBOLS for period in PERIODS]
+    last_closed = {}
+    scheduled = dict.fromkeys(keys, 0.0)
+    errors = (OSError, HTTPException, RuntimeError, ValueError)
+
+    def load(key):
+        symbol, period = key
+        closed = last_closed.get(key)
+        if closed is None:
+            cutoff = server_time // period * period
+            start = cutoff - (PERIODS[period][0] + 49) * period
+            return list(client.bars(symbol, period, start, cutoff))
+        recent = client.recent(symbol, period)
+        if recent and recent[0]["ts"] > closed + period:
+            return [*client.bars(symbol, period, closed + period, recent[0]["ts"]), *recent]
+        return recent
+
+    with ThreadPoolExecutor(max_workers=len(keys)) as pool:
+        pending = {}
+        while True:
+            now = time.monotonic()
+            for key in keys:
+                if key not in pending and now >= scheduled[key]:
+                    pending[key] = pool.submit(load, key)
+                    scheduled[key] = now + POLL[key[1]]
+            ready = {future: key for key, future in pending.items() if future.done()}
+            for future in as_completed(ready):
+                key = ready[future]
+                del pending[key]
+                try:
+                    rows = future.result()
+                except errors as exc:
+                    print(f"{key}: {exc}", flush=True)
+                    scheduled[key] = time.monotonic() + 5
                     continue
-                mid = (q["bp"] + q["ap"]) / 2
-                send(dict(symbol=symbol, bucket=0, ts=stamp, op=mid, hi=mid, lo=mid,
-                          cl=mid, vol=None, bid=q["bp"], ask=q["ap"], run_id=run_id))
-                last[symbol, 0] = stamp
-            for period, (count, _) in PERIODS.items():
-                now = int(time.time())
-                if now < due[period]:
-                    continue
-                end = now // period * period
-                oldest = end - (count + 49) * period
-                start = max(oldest, min(last.get((s, period), oldest - period)
-                                        for s in SYMBOLS) + period)
-                if start < end:
-                    n = 0
-                    for record in client.bars(SYMBOLS, period, start, end):
-                        key = record["symbol"], period
-                        if record["ts"] > last.get(key, 0):
-                            send(dict(record, run_id=run_id))
-                            last[key] = record["ts"]
-                            n += 1
-                    if n:
-                        print(f"{period}s: {n} bars", flush=True)
-                ready = all(last.get((s, period)) == end - period for s in SYMBOLS)
-                due[period] = end + period + 1 if ready else now + 5
-            if flush:
-                flush()
-            failures = 0
-        except (OSError, RuntimeError, ValueError, KeyError) as exc:
-            print("Retry:", exc, flush=True)
-            failures += 1
-            time.sleep(min(30, 2 ** min(failures, 5)))
-        time.sleep(max(0, tick + 1 - time.monotonic()))
+                if not rows:
+                    scheduled[key] = time.monotonic() + 5
+                if key not in last_closed and rows:
+                    print(f"{key[0]} {key[1]}s: {len(rows)} nến lịch sử", flush=True)
+                for row in rows:
+                    stamp = row["ts"]
+                    if stamp <= last_closed.get(key, 0):
+                        continue
+                    send(dict(row, run_id=run_id))
+                    if row["confirmed"]:
+                        last_closed[key] = stamp
+                if rows and flush:
+                    flush()
+            time.sleep(0.05)
 
 
 if __name__ == "__main__":
     from confluent_kafka import Producer
 
-    broker = Producer({"bootstrap.servers": "redpanda:9092", "enable.idempotence": True})
+    broker = Producer({"bootstrap.servers": os.getenv("KAFKA_BOOTSTRAP_SERVERS", "redpanda:9092"),
+                       "enable.idempotence": True})
 
     def delivered(error, message):
         if error:
-            print(error, flush=True)
-            raise SystemExit(1)
+            raise RuntimeError(error)
 
     def publish(row):
-        broker.produce("alpaca-raw", key=row["symbol"], value=json.dumps(row),
+        broker.produce("binance-raw", key=row["symbol"], value=json.dumps(row),
                        on_delivery=delivered)
         broker.poll(0)
 
-    stream(publish)
+    try:
+        stream(publish, lambda: broker.poll(0))
+    finally:
+        broker.flush(5)

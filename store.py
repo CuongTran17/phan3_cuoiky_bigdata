@@ -12,37 +12,32 @@ def connect():
     db.execute("""CREATE TABLE IF NOT EXISTS bars(
         symbol TEXT, bucket INTEGER, ts INTEGER, op REAL, hi REAL, lo REAL,
         cl REAL, vol REAL, sma20 REAL, sma50 REAL, confirmed INTEGER,
+        trade_count INTEGER, close_ms INTEGER, observed_ms INTEGER,
         PRIMARY KEY(symbol,bucket,ts))""")
-    db.execute("CREATE TABLE IF NOT EXISTS quotes(symbol TEXT PRIMARY KEY, ts REAL, price REAL)")
     return db
 
 
 def save(db, row):
-    s, period, stamp = row["symbol"], row["bucket"], row["ts"]
-    if period:
-        db.execute("""INSERT OR REPLACE INTO bars VALUES
-            (:symbol,:bucket,:ts,:op,:hi,:lo,:cl,:vol,:sma20,:sma50,1)""", row)
-        return
-    price = row["cl"]
-    update = db.execute("""INSERT INTO quotes VALUES(?,?,?)
-        ON CONFLICT(symbol) DO UPDATE SET ts=excluded.ts, price=excluded.price
-        WHERE excluded.ts > quotes.ts""", (s, stamp, price))
-    if not update.rowcount:
-        return
-    for interval in (60, 3600):
-        opened = int(stamp) // interval * interval
-        db.execute("""INSERT INTO bars VALUES(?,?,?,?,?,?,?,NULL,NULL,NULL,0)
-            ON CONFLICT(symbol,bucket,ts) DO UPDATE SET
-            hi=max(hi,excluded.hi), lo=min(lo,excluded.lo), cl=excluded.cl
-            WHERE confirmed=0""", (s, interval, opened, price, price, price, price))
+    db.execute("""
+        INSERT INTO bars VALUES
+            (:symbol,:bucket,:ts,:op,:hi,:lo,:cl,:vol,:sma20,:sma50,:confirmed,
+             :trade_count,:close_ms,:observed_ms)
+        ON CONFLICT(symbol,bucket,ts) DO UPDATE SET
+            op=excluded.op, hi=excluded.hi, lo=excluded.lo, cl=excluded.cl,
+            vol=excluded.vol, sma20=excluded.sma20, sma50=excluded.sma50,
+            confirmed=excluded.confirmed, trade_count=excluded.trade_count,
+            close_ms=excluded.close_ms, observed_ms=excluded.observed_ms
+        WHERE excluded.confirmed > bars.confirmed
+           OR (excluded.confirmed = bars.confirmed AND excluded.observed_ms >= bars.observed_ms)
+    """, {"sma20": None, "sma50": None, **row})
 
 
 def consume():
     from confluent_kafka import Consumer
     db = connect()
-    client = Consumer({"bootstrap.servers": "redpanda:9092", "group.id": "sqlite",
+    client = Consumer({"bootstrap.servers": "redpanda:9092", "group.id": "binance-sqlite",
                        "auto.offset.reset": "earliest", "enable.auto.commit": False})
-    client.subscribe(["alpaca-processed"])
+    client.subscribe(["binance-processed"])
     next_cleanup = 0
     while True:
         messages = client.consume(500, timeout=0.4)

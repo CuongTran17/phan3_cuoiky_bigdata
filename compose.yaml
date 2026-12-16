@@ -1,10 +1,10 @@
-name: alpaca-rest-de-2
+name: binance-rest-de-2
 
 x-python: &python
   build:
     context: .
     dockerfile: Dockerfile.python
-  image: alpaca-rest-de-2-python:local
+  image: binance-rest-de-2-python:local
   restart: unless-stopped
   environment:
     KAFKA_BOOTSTRAP_SERVERS: redpanda:9092
@@ -14,7 +14,7 @@ x-flink: &flink
   build:
     context: .
     dockerfile: Dockerfile.flink
-  image: alpaca-rest-de-2-flink:local
+  image: binance-rest-de-2-flink:local
   restart: unless-stopped
   environment:
     KAFKA_BOOTSTRAP_SERVERS: redpanda:9092
@@ -56,7 +56,7 @@ services:
     entrypoint: ["/bin/sh", "-ec"]
     command:
       - |
-        for topic in alpaca-raw alpaca-processed; do
+        for topic in binance-raw binance-processed; do
           rpk topic describe -X brokers=redpanda:9092 "$$topic" >/dev/null 2>&1 ||
             rpk topic create -X brokers=redpanda:9092 -p 1 -r 1 -c retention.ms=86400000 "$$topic"
         done
@@ -69,7 +69,7 @@ services:
     environment:
       KAFKA_BROKERS: redpanda:9092
     ports:
-      - "127.0.0.1:8180:8080"
+      - "127.0.0.1:8280:8080"
     restart: unless-stopped
 
   jobmanager:
@@ -79,7 +79,7 @@ services:
       topics:
         condition: service_completed_successfully
     ports:
-      - "127.0.0.1:8181:8081"
+      - "127.0.0.1:8281:8081"
 
   taskmanager:
     <<: *flink
@@ -105,8 +105,6 @@ services:
     command: ["python", "producer.py"]
     environment:
       KAFKA_BOOTSTRAP_SERVERS: redpanda:9092
-      APCA_API_KEY_ID: "${APCA_API_KEY_ID:-}"
-      APCA_API_SECRET_KEY: "${APCA_API_SECRET_KEY:-}"
     depends_on:
       topics:
         condition: service_completed_successfully
@@ -124,11 +122,9 @@ services:
     <<: *python
     environment:
       SQLITE_PATH: /data/candles.sqlite3
-      APCA_API_KEY_ID: "${APCA_API_KEY_ID:-}"
-      APCA_API_SECRET_KEY: "${APCA_API_SECRET_KEY:-}"
     command: ["streamlit", "run", "dashboard.py", "--server.address=0.0.0.0", "--server.headless=true", "--browser.gatherUsageStats=false"]
     ports:
-      - "127.0.0.1:8502:8501"
+      - "127.0.0.1:8503:8501"
     volumes:
       - candle-data:/data
     depends_on:
