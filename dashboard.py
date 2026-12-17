@@ -30,6 +30,13 @@ div[data-testid=stCaptionContainer]{color:#98a9c0}
 st.markdown("### ◈　Orbit　 ·　 Crypto Markets")
 mode = "Xem thử cục bộ · Python + SQLite" if os.getenv("LOCAL_PREVIEW") else "Redpanda + Flink SQL"
 st.caption(f"Binance Spot　 /　 USDT　 ·　 Giờ Việt Nam (UTC+7)　 ·　 {mode}")
+section = st.radio("Điều hướng", ["Markets", "News & Sentiment", "Market Activity", "Live Demo"],
+                   horizontal=True, label_visibility="collapsed")
+if section != "Markets":
+    from activity_ui import render
+    render(section)
+    st.stop()
+
 left, right = st.columns([3, 2])
 symbol = left.radio("Thị trường", SYMBOLS, horizontal=True, label_visibility="collapsed")
 interval = right.radio("Khung nến", [60, 3600], horizontal=True, label_visibility="collapsed",

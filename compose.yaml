@@ -20,9 +20,9 @@ x-flink: &flink
     KAFKA_BOOTSTRAP_SERVERS: redpanda:9092
     FLINK_PROPERTIES: |
       jobmanager.rpc.address: jobmanager
-      taskmanager.numberOfTaskSlots: 1
+      taskmanager.numberOfTaskSlots: 2
       jobmanager.memory.process.size: 1024m
-      taskmanager.memory.process.size: 1280m
+      taskmanager.memory.process.size: 1792m
       parallelism.default: 1
 
 services:
@@ -60,6 +60,10 @@ services:
           rpk topic describe -X brokers=redpanda:9092 "$$topic" >/dev/null 2>&1 ||
             rpk topic create -X brokers=redpanda:9092 -p 1 -r 1 -c retention.ms=86400000 "$$topic"
         done
+        for topic in telegram-raw orbit-events orbit-details orbit-summary; do
+          rpk topic describe -X brokers=redpanda:9092 "$$topic" >/dev/null 2>&1 ||
+            rpk topic create -X brokers=redpanda:9092 -p 1 -r 1 -c retention.ms=691200000 "$$topic"
+        done
 
   console:
     image: docker.redpanda.com/redpandadata/console:v3.15.0
@@ -95,10 +99,53 @@ services:
     entrypoint: ["/bin/bash", "-ec"]
     command:
       - |
-        until curl -fsS http://jobmanager:8081/overview | grep -Eq '"slots-total" *: *[1-9]'; do sleep 3; done
-        if curl -fsS http://jobmanager:8081/jobs/overview | grep -q RUNNING; then exit 0; fi
-        /opt/flink/bin/sql-client.sh -Drest.address=jobmanager -f /opt/flink/job.sql
-        curl -fsS http://jobmanager:8081/jobs/overview | grep -Eq 'RUNNING|CREATED|INITIALIZING'
+        while true; do
+          until curl -fsS http://jobmanager:8081/overview | grep -Eq '"slots-total" *: *[2-9]'; do sleep 3; done
+          for job in prices activity; do
+            file=job
+            if [ "$$job" = activity ]; then file=activity; fi
+            jobs=$$(curl -fsS http://jobmanager:8081/jobs/overview)
+            if echo "$$jobs" | sed 's/},{/}\n{/g' | grep "orbit-$$job" | grep -Eq 'RUNNING|CREATED|INITIALIZING|RESTARTING'; then continue; fi
+            /opt/flink/bin/sql-client.sh -Drest.address=jobmanager -f "/opt/flink/$$file.sql"
+          done
+          sleep 20
+        done
+
+  telegram:
+    profiles: [social]
+    build:
+      context: .
+      dockerfile: Dockerfile.telegram
+      target: collector
+    command: ["python", "telegram_feed.py"]
+    volumes:
+      - ./.local:/private
+    restart: unless-stopped
+    depends_on:
+      topics:
+        condition: service_completed_successfully
+
+  nlp:
+    profiles: [social]
+    build:
+      context: .
+      dockerfile: Dockerfile.telegram
+      target: nlp
+    command: ["python", "activity_worker.py", "--nlp"]
+    restart: unless-stopped
+    volumes:
+      - model-cache:/models
+    depends_on:
+      topics:
+        condition: service_completed_successfully
+
+  parser:
+    <<: *python
+    profiles: [social]
+    command: ["python", "activity_worker.py"]
+    depends_on:
+      topics:
+        condition: service_completed_successfully
 
   producer:
     <<: *python
@@ -133,3 +180,4 @@ services:
 volumes:
   redpanda-data:
   candle-data:
+  model-cache:

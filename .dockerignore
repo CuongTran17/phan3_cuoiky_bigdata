@@ -3,3 +3,8 @@ __pycache__
 .env
 *.zip
 .git
+
+.local/
+*.session*
+*.sqlite3*
+.env.*

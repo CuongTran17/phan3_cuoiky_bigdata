@@ -10,3 +10,8 @@ __pycache__/
 *.sqlite3-*
 *.log
 *.zip
+
+.local/
+*.session*
+*.sqlite3*
+.env.*

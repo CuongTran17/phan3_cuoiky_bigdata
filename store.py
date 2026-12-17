@@ -14,7 +14,32 @@ def connect():
         cl REAL, vol REAL, sma20 REAL, sma50 REAL, confirmed INTEGER,
         trade_count INTEGER, close_ms INTEGER, observed_ms INTEGER,
         PRIMARY KEY(symbol,bucket,ts))""")
+    db.executescript("""
+        CREATE TABLE IF NOT EXISTS events(
+            event_id TEXT PRIMARY KEY, lane TEXT, coin TEXT, posted INTEGER, payload TEXT);
+        CREATE INDEX IF NOT EXISTS events_by_time ON events(lane, posted DESC);
+        CREATE TABLE IF NOT EXISTS summary(
+            minute_ms INTEGER, lane TEXT, coin TEXT, origin TEXT, category TEXT,
+            n INTEGER, amount_usd REAL, score_sum REAL,
+            PRIMARY KEY(minute_ms,lane,coin,origin,category));
+        CREATE INDEX IF NOT EXISTS summary_by_time ON summary(lane, minute_ms);
+    """)
     return db
+
+
+def ingest(db, topic, row):
+    if topic == "binance-processed":
+        save(db, row)
+    elif topic == "orbit-details":
+        db.execute("INSERT OR IGNORE INTO events VALUES(?,?,?,?,?)",
+                   (row["event_id"], row["lane"], row["coin"], row["posted"],
+                    json.dumps(row, ensure_ascii=False)))
+    elif topic == "orbit-summary":
+        db.execute("""INSERT INTO summary VALUES
+            (:minute_ms,:lane,:coin,:origin,:category,:n,:amount_usd,:score_sum)
+            ON CONFLICT(minute_ms,lane,coin,origin,category) DO UPDATE SET
+              n=excluded.n, amount_usd=excluded.amount_usd, score_sum=excluded.score_sum
+            WHERE excluded.n >= summary.n""", row)
 
 
 def save(db, row):
@@ -37,7 +62,7 @@ def consume():
     db = connect()
     client = Consumer({"bootstrap.servers": "redpanda:9092", "group.id": "binance-sqlite",
                        "auto.offset.reset": "earliest", "enable.auto.commit": False})
-    client.subscribe(["binance-processed"])
+    client.subscribe(["binance-processed", "orbit-details", "orbit-summary"])
     next_cleanup = 0
     while True:
         messages = client.consume(500, timeout=0.4)
@@ -47,9 +72,13 @@ def consume():
             for msg in messages:
                 if msg.error():
                     raise RuntimeError(msg.error())
-                save(db, json.loads(msg.value()))
+                if msg.value() is not None:
+                    ingest(db, msg.topic(), json.loads(msg.value()))
             if time.time() > next_cleanup:
                 db.execute("DELETE FROM bars WHERE ts < ?", (time.time() - 9 * 86400,))
+                cutoff = int((time.time() - 30 * 86400) * 1000)
+                db.execute("DELETE FROM events WHERE posted < ?", (cutoff,))
+                db.execute("DELETE FROM summary WHERE minute_ms < ?", (cutoff,))
                 next_cleanup = time.time() + 3600
         client.commit(asynchronous=False)
 

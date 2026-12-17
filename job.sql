@@ -1,3 +1,4 @@
+SET 'pipeline.name' = 'orbit-prices';
 SET 'parallelism.default' = '1';
 SET 'execution.checkpointing.interval' = '30 s';
 SET 'table.exec.state.ttl' = '10 d';
