@@ -17,7 +17,7 @@ st.set_page_config(
     layout="wide",
     initial_sidebar_state="expanded",
 )
-chart = declare_component("orbit", path=str(Path(__file__).parent / "chart"))
+chart = declare_component("orbit", path=str(Path(__file__).resolve().parents[1] / "chart"))
 style = (
     (ASSETS / "orbit.css")
     .read_text("utf8")

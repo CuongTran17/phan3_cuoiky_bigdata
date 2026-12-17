@@ -38,14 +38,14 @@ flowchart LR
 
 | Thành phần | Tệp chính | Vai trò |
 | --- | --- | --- |
-| Thu thập giá | [producer.py](producer.py) | Nạp nến lịch sử rồi lấy cập nhật từ Binance Spot REST. |
-| Thu thập Telegram | [telegram_feed.py](telegram_feed.py), [news_filter.py](news_filter.py) | Nghe tin mới, nạp lịch sử, lọc theo nguồn, coin và nội dung, loại tin trùng. |
-| Chuẩn hóa sự kiện | [activity_worker.py](activity_worker.py), [sentiment.py](sentiment.py) | Chấm sentiment bằng CryptoBERT hoặc phân tích cảnh báo theo mẫu. |
+| Thu thập giá | [producer.py](src/producer.py) | Nạp nến lịch sử rồi lấy cập nhật từ Binance Spot REST. |
+| Thu thập Telegram | [telegram_feed.py](src/telegram_feed.py), [news_filter.py](src/news_filter.py) | Nghe tin mới, nạp lịch sử, lọc theo nguồn, coin và nội dung, loại tin trùng. |
+| Chuẩn hóa sự kiện | [activity_worker.py](src/activity_worker.py), [sentiment.py](src/sentiment.py) | Chấm sentiment bằng CryptoBERT hoặc phân tích cảnh báo theo mẫu. |
 | Xử lý luồng | [job.sql](flink/job.sql), [activity.sql](flink/activity.sql) | Tính SMA, loại sự kiện lặp và tổng hợp hoạt động theo phút. |
-| Lưu và hiển thị | [store.py](store.py), [dashboard.py](dashboard.py), [orbit_ui.py](orbit_ui.py), [activity_ui.py](activity_ui.py) | Cập nhật SQLite, lưu mẫu đo độ trễ và dựng sáu trang Streamlit. |
+| Lưu và hiển thị | [store.py](src/store.py), [dashboard.py](src/dashboard.py), [orbit_ui.py](src/orbit_ui.py), [activity_ui.py](src/activity_ui.py) | Cập nhật SQLite, lưu mẫu đo độ trễ và dựng sáu trang Streamlit. |
 | Điều phối Docker | [compose.yaml](compose.yaml), [flink-submit.sh](flink/flink-submit.sh), [start.cmd](start.cmd) | Chạy dịch vụ, tạo topic, gửi job và khôi phục Flink từ checkpoint. |
 
-[docker/](docker/) chứa Dockerfile của các dịch vụ. [flink/](flink/) chứa SQL, script gửi job và Kafka connector. Các Dockerfile dùng thư mục gốc làm build context.
+[docker/](docker/) chứa Dockerfile của các dịch vụ. [flink/](flink/) chứa SQL, script gửi job và Kafka connector. [src/](src/) chứa mã Python và [scripts/](scripts/) chứa preview cùng bài kiểm thử. Các Dockerfile dùng thư mục gốc làm build context.
 
 ## Khởi động
 
@@ -122,7 +122,7 @@ flowchart TD
 Đợi bản chạy có checkpoint hoàn tất rồi chạy bài kiểm thử trên môi trường demo. Script làm gián đoạn hai job trong lúc restart và chờ chúng phục hồi. Giữ các volume khi chạy bài thử.
 
 ```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\test-flink-recovery.ps1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\test-flink-recovery.ps1
 ```
 
 `PASS TaskManager` xác nhận cả hai job giữ Job ID và phục hồi từ checkpoint. `PASS Recreate` xác nhận cả hai job có Job ID mới và nạp checkpoint đã lưu. Trong cả hai trường hợp, script kiểm tra giá mới trên `binance-processed` và một bản ghi kiểm thử trên `orbit-details`.
@@ -136,6 +136,6 @@ docker compose --profile social logs --tail 60 telegram nlp parser
 docker compose --profile social down
 ```
 
-Lệnh `down` ở trên giữ volume của Redpanda, SQLite và Flink. Có thể xem trước giao diện giá bằng Python với `py -m pip install -r requirements.txt` và `py preview.py`, sau đó mở [localhost:8513](http://127.0.0.1:8513/). Bản xem trước lấy giá Binance và tính SMA bằng Python. Chỉ báo độ trễ qua Flink và các luồng Telegram cần bản Docker Compose.
+Lệnh `down` ở trên giữ volume của Redpanda, SQLite và Flink. Có thể xem trước giao diện giá bằng Python với `py -m pip install -r requirements.txt` và `py scripts/preview.py`, sau đó mở [localhost:8513](http://127.0.0.1:8513/). Bản xem trước lấy giá Binance và tính SMA bằng Python. Chỉ báo độ trễ qua Flink và các luồng Telegram cần bản Docker Compose.
 
 Biểu đồ sử dụng TradingView Lightweight Charts 5.0.9. [TradingView Lightweight Charts](https://www.tradingview.com/lightweight-charts/) · [Binance Market Data](https://developers.binance.com/en/docs/products/spot/faqs/market_data_only)

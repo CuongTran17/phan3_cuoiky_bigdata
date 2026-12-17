@@ -105,7 +105,7 @@ finally:
     Invoke-RestMethod 'http://127.0.0.1:8503/_stcore/health' -TimeoutSec 5
 }
 
-Push-Location $PSScriptRoot
+Push-Location (Split-Path -Parent $PSScriptRoot)
 try {
     $before = Wait-OrbitState ${function:Get-OrbitState} 'both persisted checkpoints'
     $tests = if ($Scenario -eq 'Both') { @('TaskManager', 'Recreate') } else { @($Scenario) }

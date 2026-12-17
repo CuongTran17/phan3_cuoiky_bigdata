@@ -1,11 +1,14 @@
 """Local REST + SQLite preview for machines without Docker access."""
 from collections import defaultdict, deque
+from pathlib import Path
 from statistics import fmean
 import os
 import sys
 import threading
 
-os.environ["SQLITE_PATH"] = "preview.db"
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(PROJECT_ROOT / "src"))
+os.environ["SQLITE_PATH"] = str(PROJECT_ROOT / "preview.db")
 os.environ["LOCAL_PREVIEW"] = "1"
 from producer import stream
 from store import connect, save
@@ -34,6 +37,7 @@ def preview():
 if __name__ == "__main__":
     from streamlit.web import cli
     threading.Thread(target=preview, daemon=True).start()
-    sys.argv = ["streamlit", "run", "dashboard.py", "--server.address=127.0.0.1",
+    os.chdir(PROJECT_ROOT)
+    sys.argv = ["streamlit", "run", str(PROJECT_ROOT / "src" / "dashboard.py"), "--server.address=127.0.0.1",
                 "--server.port=8513", "--server.headless=true", "--browser.gatherUsageStats=false"]
     sys.exit(cli.main())

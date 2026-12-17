@@ -135,14 +135,14 @@ services:
   parser:
     <<: *python
     profiles: [social]
-    command: ["python", "activity_worker.py"]
+    command: ["python", "src/activity_worker.py"]
     depends_on:
       topics:
         condition: service_completed_successfully
 
   producer:
     <<: *python
-    command: ["python", "producer.py"]
+    command: ["python", "src/producer.py"]
     environment:
       KAFKA_BOOTSTRAP_SERVERS: redpanda:9092
     depends_on:
@@ -151,7 +151,7 @@ services:
 
   store:
     <<: *python
-    command: ["python", "store.py"]
+    command: ["python", "src/store.py"]
     volumes:
       - candle-data:/data
     depends_on:
@@ -162,7 +162,7 @@ services:
     <<: *python
     environment:
       SQLITE_PATH: /data/candles.sqlite3
-    command: ["streamlit", "run", "dashboard.py", "--server.address=0.0.0.0", "--server.headless=true", "--browser.gatherUsageStats=false"]
+    command: ["streamlit", "run", "src/dashboard.py", "--server.address=0.0.0.0", "--server.headless=true", "--browser.gatherUsageStats=false"]
     ports:
       - "127.0.0.1:8503:8501"
     volumes:

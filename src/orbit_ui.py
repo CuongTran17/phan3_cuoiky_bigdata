@@ -14,7 +14,7 @@ from producer import POLL, SYMBOLS
 from store import connect
 
 LOCAL = timezone(timedelta(hours=7))
-ASSETS = Path(__file__).parent / "assets"
+ASSETS = Path(__file__).resolve().parents[1] / "assets"
 RED, GREEN, GRAY = "#cb1935", "#009674", "#99a8bc"
 COLORS = {"Bullish": GREEN, "Bearish": RED, "Neutral": GRAY}
 NAMES = dict(BTC="Bitcoin", ETH="Ethereum", SOL="Solana", XRP="XRP", ADA="Cardano")
