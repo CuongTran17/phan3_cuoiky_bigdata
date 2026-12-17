@@ -41,9 +41,11 @@ flowchart LR
 | Thu thập giá | [producer.py](producer.py) | Nạp nến lịch sử rồi lấy cập nhật từ Binance Spot REST. |
 | Thu thập Telegram | [telegram_feed.py](telegram_feed.py), [news_filter.py](news_filter.py) | Nghe tin mới, nạp lịch sử, lọc theo nguồn, coin và nội dung, loại tin trùng. |
 | Chuẩn hóa sự kiện | [activity_worker.py](activity_worker.py), [sentiment.py](sentiment.py) | Chấm sentiment bằng CryptoBERT hoặc phân tích cảnh báo theo mẫu. |
-| Xử lý luồng | [job.sql](job.sql), [activity.sql](activity.sql) | Tính SMA, loại sự kiện lặp và tổng hợp hoạt động theo phút. |
+| Xử lý luồng | [job.sql](flink/job.sql), [activity.sql](flink/activity.sql) | Tính SMA, loại sự kiện lặp và tổng hợp hoạt động theo phút. |
 | Lưu và hiển thị | [store.py](store.py), [dashboard.py](dashboard.py), [orbit_ui.py](orbit_ui.py), [activity_ui.py](activity_ui.py) | Cập nhật SQLite, lưu mẫu đo độ trễ và dựng sáu trang Streamlit. |
-| Điều phối Docker | [compose.yaml](compose.yaml), [flink-submit.sh](flink-submit.sh), [start.cmd](start.cmd) | Chạy dịch vụ, tạo topic, gửi job và khôi phục Flink từ checkpoint. |
+| Điều phối Docker | [compose.yaml](compose.yaml), [flink-submit.sh](flink/flink-submit.sh), [start.cmd](start.cmd) | Chạy dịch vụ, tạo topic, gửi job và khôi phục Flink từ checkpoint. |
+
+[docker/](docker/) chứa Dockerfile của các dịch vụ. [flink/](flink/) chứa SQL, script gửi job và Kafka connector. Các Dockerfile dùng thư mục gốc làm build context.
 
 ## Khởi động
 

@@ -1,1 +1,1 @@
-flink-submit.sh text eol=lf
+flink/flink-submit.sh text eol=lf

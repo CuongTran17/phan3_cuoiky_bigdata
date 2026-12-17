@@ -3,7 +3,7 @@ name: binance-rest-de-2
 x-python: &python
   build:
     context: .
-    dockerfile: Dockerfile.python
+    dockerfile: docker/Dockerfile.python
   image: binance-rest-de-2-python:local
   restart: unless-stopped
   environment:
@@ -13,7 +13,7 @@ x-python: &python
 x-flink: &flink
   build:
     context: .
-    dockerfile: Dockerfile.flink
+    dockerfile: docker/Dockerfile.flink
   image: binance-rest-de-2-flink:local
   volumes:
     - flink-recovery:/opt/flink/recovery
@@ -107,7 +107,7 @@ services:
     profiles: [social]
     build:
       context: .
-      dockerfile: Dockerfile.telegram
+      dockerfile: docker/Dockerfile.telegram
       target: collector
     command: ["python", "telegram_feed.py"]
     volumes:
@@ -122,7 +122,7 @@ services:
     profiles: [social]
     build:
       context: .
-      dockerfile: Dockerfile.telegram
+      dockerfile: docker/Dockerfile.telegram
       target: nlp
     command: ["python", "activity_worker.py", "--nlp"]
     restart: unless-stopped
