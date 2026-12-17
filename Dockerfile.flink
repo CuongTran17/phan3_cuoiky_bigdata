@@ -1,3 +1,10 @@
 FROM flink:1.20.6-scala_2.12-java17
 COPY flink-sql-connector-kafka.jar /opt/flink/lib/
 COPY job.sql activity.sql /opt/flink/
+
+USER root
+RUN apt-get update && apt-get install -y --no-install-recommends jq \
+    && rm -rf /var/lib/apt/lists/* \
+    && install -d -o flink -g flink /opt/flink/recovery /opt/flink/recovery/refs /opt/flink/recovery/checkpoints
+USER flink
+COPY flink-submit.sh /opt/flink/

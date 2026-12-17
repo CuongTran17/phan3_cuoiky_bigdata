@@ -15,6 +15,8 @@ x-flink: &flink
     context: .
     dockerfile: Dockerfile.flink
   image: binance-rest-de-2-flink:local
+  volumes:
+    - flink-recovery:/opt/flink/recovery
   restart: unless-stopped
   environment:
     KAFKA_BOOTSTRAP_SERVERS: redpanda:9092
@@ -24,6 +26,9 @@ x-flink: &flink
       jobmanager.memory.process.size: 1024m
       taskmanager.memory.process.size: 1792m
       parallelism.default: 1
+      execution.checkpointing.dir: file:///opt/flink/recovery/checkpoints
+      execution.checkpointing.externalized-checkpoint-retention: RETAIN_ON_CANCELLATION
+      execution.checkpointing.num-retained: 3
 
 services:
   redpanda:
@@ -96,20 +101,7 @@ services:
     restart: on-failure
     depends_on:
       - taskmanager
-    entrypoint: ["/bin/bash", "-ec"]
-    command:
-      - |
-        while true; do
-          until curl -fsS http://jobmanager:8081/overview | grep -Eq '"slots-total" *: *[2-9]'; do sleep 3; done
-          for job in prices activity; do
-            file=job
-            if [ "$$job" = activity ]; then file=activity; fi
-            jobs=$$(curl -fsS http://jobmanager:8081/jobs/overview)
-            if echo "$$jobs" | sed 's/},{/}\n{/g' | grep "orbit-$$job" | grep -Eq 'RUNNING|CREATED|INITIALIZING|RESTARTING'; then continue; fi
-            /opt/flink/bin/sql-client.sh -Drest.address=jobmanager -f "/opt/flink/$$file.sql"
-          done
-          sleep 20
-        done
+    entrypoint: ["/bin/bash", "/opt/flink/flink-submit.sh"]
 
   telegram:
     profiles: [social]
@@ -178,6 +170,7 @@ services:
       - store
 
 volumes:
+  flink-recovery:
   redpanda-data:
   candle-data:
   model-cache:
