@@ -134,6 +134,19 @@ async def collect(client, chats):
             break
 
 
+async def heartbeat(client):
+    marker = Path("/health/telegram")
+    try:
+        while True:
+            if client.is_connected():
+                marker.touch()
+            else:
+                marker.unlink(missing_ok=True)
+            await asyncio.sleep(15)
+    finally:
+        marker.unlink(missing_ok=True)
+
+
 async def main(login):
     from telethon import TelegramClient
     config = LOCAL / "telegram.json"
@@ -155,7 +168,12 @@ async def main(login):
         if not chats:
             raise SystemExit("Chưa có kênh hợp lệ.")
         if not login:
-            await collect(client, chats)
+            pulse = asyncio.create_task(heartbeat(client))
+            try:
+                await collect(client, chats)
+            finally:
+                pulse.cancel()
+                await asyncio.gather(pulse, return_exceptions=True)
     finally:
         await client.disconnect()
 

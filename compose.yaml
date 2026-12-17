@@ -112,6 +112,7 @@ services:
     command: ["python", "telegram_feed.py"]
     volumes:
       - ./.local:/private
+      - connection-state:/health
     restart: unless-stopped
     depends_on:
       topics:
@@ -166,6 +167,7 @@ services:
       - "127.0.0.1:8503:8501"
     volumes:
       - candle-data:/data
+      - connection-state:/health:ro
     depends_on:
       - store
 
@@ -174,3 +176,4 @@ volumes:
   redpanda-data:
   candle-data:
   model-cache:
+  connection-state:

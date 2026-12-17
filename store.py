@@ -15,6 +15,11 @@ def connect():
         trade_count INTEGER, close_ms INTEGER, observed_ms INTEGER,
         PRIMARY KEY(symbol,bucket,ts))""")
     db.executescript("""
+        CREATE TABLE IF NOT EXISTS price_timings(
+            symbol TEXT NOT NULL, bucket INTEGER NOT NULL, observed_ms INTEGER NOT NULL,
+            output_ms INTEGER NOT NULL, PRIMARY KEY(symbol,bucket,observed_ms)
+        ) WITHOUT ROWID;
+        CREATE INDEX IF NOT EXISTS price_timings_expiry ON price_timings(observed_ms);
         CREATE TABLE IF NOT EXISTS events(
             event_id TEXT PRIMARY KEY, lane TEXT, coin TEXT, posted INTEGER, payload TEXT);
         CREATE INDEX IF NOT EXISTS events_by_time ON events(lane, posted DESC);
@@ -27,9 +32,23 @@ def connect():
     return db
 
 
-def ingest(db, topic, row):
+def ingest(db, topic, row, output_ms=None):
     if topic == "binance-processed":
         save(db, row)
+        observed = row.get("observed_ms")
+        # A timestamp from an old replay should not look like a fresh update.
+        if (
+            row.get("confirmed") is False
+            and output_ms is not None
+            and observed is not None
+            and output_ms >= observed >= time.time_ns() // 1_000_000 - 120_000
+        ):
+            db.execute(
+                """INSERT INTO price_timings VALUES(?,?,?,?)
+                   ON CONFLICT(symbol,bucket,observed_ms) DO UPDATE
+                   SET output_ms=MIN(output_ms, excluded.output_ms)""",
+                (row["symbol"], row["bucket"], observed, output_ms),
+            )
     elif topic == "orbit-details":
         db.execute("INSERT OR IGNORE INTO events VALUES(?,?,?,?,?)",
                    (row["event_id"], row["lane"], row["coin"], row["posted"],
@@ -73,8 +92,13 @@ def consume():
                 if msg.error():
                     raise RuntimeError(msg.error())
                 if msg.value() is not None:
-                    ingest(db, msg.topic(), json.loads(msg.value()))
+                    _, output_ms = msg.timestamp()
+                    ingest(db, msg.topic(), json.loads(msg.value()), output_ms)
             if time.time() > next_cleanup:
+                db.execute(
+                    "DELETE FROM price_timings WHERE observed_ms < ?",
+                    (time.time_ns() // 1_000_000 - 120_000,),
+                )
                 db.execute("DELETE FROM bars WHERE ts < ?", (time.time() - 9 * 86400,))
                 cutoff = int((time.time() - 30 * 86400) * 1000)
                 db.execute("DELETE FROM events WHERE posted < ?", (cutoff,))

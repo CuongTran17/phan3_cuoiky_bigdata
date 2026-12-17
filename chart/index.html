@@ -1,21 +1,21 @@
 <!doctype html>
 <meta charset="utf-8">
 <style>
-body{margin:0;background:#0b1018;color:#b7c4d6;font:13px system-ui}
-#info{min-height:38px;line-height:22px;font-variant-numeric:tabular-nums}
-#graph{height:427px}
+body{margin:0;background:#ffffff;color:#475569;font:13px system-ui}
+#info{min-height:50px;line-height:22px;font-variant-numeric:tabular-nums}
+#graph{height:370px}
 </style>
 <div id="info"></div><div id="graph"></div>
 <script src="charts.js"></script>
 <script>
 const L = LightweightCharts;
 const post = (type, props={}) => parent.postMessage({isStreamlitMessage:true,type:'streamlit:'+type,...props},'*');
-const green='#20c9a1', red='#f0647c', gold='#efbb50', violet='#ad8bff';
+const green='#049773', red='#e24556', gold='#c67a04', violet='#805ad5';
 const chart=L.createChart(document.getElementById('graph'),{
-  autoSize:true, layout:{background:{color:'#0b1018'},textColor:'#899ab2'},
-  grid:{vertLines:{color:'#141e29'},horzLines:{color:'#192332'}},
+  autoSize:true, localization:{locale:"vi-VN",dateFormat:"dd/MM/yyyy"}, layout:{background:{color:'#ffffff'},textColor:'#687489'},
+  grid:{vertLines:{color:'#f3f5f8'},horzLines:{color:'#edf0f4'}},
   rightPriceScale:{borderVisible:false,scaleMargins:{top:.08,bottom:.25}},
-  timeScale:{timeVisible:true,secondsVisible:false,rightOffset:5,borderColor:'#223049'},
+  timeScale:{timeVisible:true,secondsVisible:false,rightOffset:5,borderColor:'#dde2e9'},
   crosshair:{mode:0}
 });
 const candles=chart.addSeries(L.CandlestickSeries,{
@@ -35,7 +35,7 @@ function info(){
     'O '+fmt(r.open)+'　H '+fmt(r.high)+'　L '+fmt(r.low)+'　C '+fmt(r.close)+
     '　Vol '+(r.vol??'—')+'　GD '+r.trade_count+'　<span style="color:'+gold+'">SMA20 '+fmt(r.sma20)+
     '</span>　<span style="color:'+violet+'">SMA50 '+fmt(r.sma50)+'</span>　'+
-    (r.confirmed?(r.trade_count===0?'Đã đóng · Không khớp lệnh':'Đã đóng'):'Đang mở');
+    (r.confirmed?(r.trade_count===0?'Đã đóng · Không có giao dịch':'Đã đóng'):'Đang mở');
 }
 chart.subscribeCrosshairMove(p=>{focusTime=p.time;info()});
 chart.subscribeClick(p=>{
@@ -72,7 +72,7 @@ window.addEventListener('message',event=>{
   slow.applyOptions({visible:a.slow});
   volume.applyOptions({visible:a.volume});
   info();
-  post('setFrameHeight',{height:480});
+  post('setFrameHeight',{height:432});
 });
 post('componentReady',{apiVersion:1});
 </script>

@@ -7,3 +7,5 @@ COPY *.py ./
 COPY .streamlit .streamlit
 
 COPY chart ./chart
+
+COPY assets ./assets
